@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Resource allocation</title>
+<style>
+:root { color-scheme:light dark; --bg:light-dark(#fafaf8,#171918); --fg:light-dark(#202723,#edf1ed); --muted:light-dark(#657269,#aab6ad); --line:light-dark(#d8dfda,#3a443e); --panel:light-dark(#fff,#202521); --mark:light-dark(#177c52,#68dca4); --highlight:light-dark(#94630b,#edc96e); --t1:light-dark(#197251,#68dca4); --t2:light-dark(#4464ab,#94b5ff); --t3:light-dark(#985131,#e6a17c); --t4:light-dark(#845c9f,#c3a0df); --t5:light-dark(#457987,#87c8d9); --t6:light-dark(#87711e,#d5c476); --t7:light-dark(#9c536d,#e9a0bc); --t8:light-dark(#536e36,#abc687); }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,sans-serif; }
+main { max-width:1100px; margin:auto; padding:32px 24px; }
+h1 { font-size:25px; font-weight:500; margin:0 0 6px; }
+p { margin:0; }
+.subtle { color:var(--muted); font-size:13px; }
+.header { margin-bottom:26px; }
+.layout { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:32px; align-items:start; }
+.chart-wrap { min-width:0; }
+.chart { display:block; width:100%; overflow:visible; }
+.chart text { fill:var(--fg); font:13px system-ui,sans-serif; }
+.chart .secondary { fill:var(--muted); font-size:12px; }
+.chart .main-number { font-size:32px; font-weight:500; }
+.switch-view { display:flex; gap:6px; margin-bottom:8px; }
+button { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:7px; padding:8px 12px; cursor:pointer; }
+button[aria-pressed="true"],button.primary { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+button:disabled { cursor:default; opacity:.45; }
+button:focus-visible,input:focus-visible { outline:3px solid var(--mark); outline-offset:3px; }
+.task-table { width:100%; border-collapse:collapse; font-size:14px; }
+.task-table th { color:var(--muted); font-size:12px; font-weight:400; text-align:left; padding:9px 4px; }
+.task-table td { border-top:1px solid var(--line); padding:11px 4px; vertical-align:middle; }
+.task-toggle { display:flex; align-items:center; gap:9px; min-height:24px; }
+.task-toggle input { width:17px; height:17px; accent-color:var(--mark); }
+.swatch { width:9px; height:9px; border-radius:50%; display:inline-block; background:var(--task-color); }
+.load { min-width:100px; }
+.meter { background:color-mix(in srgb,var(--fg) 9%,transparent); height:5px; margin-top:5px; border-radius:3px; }
+.meter span { display:block; height:100%; background:var(--task-color); border-radius:3px; transition:width .2s; }
+.task-table .state { font-size:12px; color:var(--muted); }
+.actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+.presets { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+.presets button { font-size:12px; padding:6px 10px; }
+.playback { border-top:1px solid var(--line); margin-top:24px; padding-top:18px; }
+.playback-top { display:flex; justify-content:space-between; gap:16px; font-size:13px; margin-bottom:12px; }
+.playback-controls { display:flex; gap:8px; align-items:center; }
+.playback-controls input { flex:1; min-width:50px; accent-color:var(--mark); }
+.event { min-height:24px; margin-top:12px; font-size:14px; }
+.status { margin-top:8px; min-height:22px; color:var(--muted); font-size:13px; }
+.footer { margin-top:18px; font-size:12px; color:var(--muted); }
+.error { color:light-dark(#a92c25,#ff9d94); }
+.node { transition:fill .18s,stroke .18s; }
+@media(max-width:760px) { main { padding:20px 16px; } .layout { grid-template-columns:1fr; gap:20px; } .chart-wrap { max-width:490px; width:100%; margin:auto; } }
+@media(max-width:380px) { .task-table { font-size:13px; } .load { min-width:75px; } button { padding:8px 9px; } .playback-controls { flex-wrap:wrap; } .playback-controls input { flex-basis:100%; order:4; } }
+@media(prefers-reduced-motion:reduce) { .node,.meter span { transition:none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="header">
+    <h1>Resource allocation</h1>
+    <p class="subtle">8 tasks · 12 resources · adjacent growth on a ring</p>
+  </div>
+  <div class="layout">
+    <section class="chart-wrap" aria-label="Resource allocation graph">
+      <div class="switch-view" role="group" aria-label="Graph view">
+        <button id="ring-view" type="button" aria-pressed="true">Resource ring</button>
+        <button id="graph-view" type="button" aria-pressed="false">Bipartite graph</button>
+      </div>
+      <svg id="chart" class="chart" role="img" aria-label="Current resource owners"></svg>
+      <p class="subtle">★ Preferred resource held by its task. Unfilled nodes are free.</p>
+    </section>
+    <section aria-label="Task activity and resource counts">
+      <table class="task-table">
+        <thead><tr><th scope="col">Requested</th><th scope="col">Preferred</th><th scope="col">Assigned / capacity</th><th scope="col">Current</th></tr></thead>
+        <tbody id="tasks"></tbody>
+      </table>
+      <div class="actions">
+        <button id="apply" class="primary" type="button">Rebalance</button>
+      </div>
+      <div class="presets" role="group" aria-label="Example task selections">
+        <button id="borrow-demo" type="button">T1 + T5</button>
+        <button id="all-demo" type="button">All active</button>
+        <button id="none-demo" type="button">All inactive</button>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+  <section class="playback" aria-label="Rebalancing steps">
+    <div class="playback-top"><span id="step-label">Final allocation</span><span id="changes"></span></div>
+    <div class="playback-controls">
+      <button id="play" type="button" disabled>Play</button>
+      <button id="next" type="button" disabled>Next step</button>
+      <input id="step" type="range" min="0" max="0" value="0" aria-label="Rebalancing step" disabled>
+      <button id="finish" type="button" disabled>Finish</button>
+    </div>
+    <p id="event" class="event" aria-live="polite">T1 owns all 12 resources, including inactive tasks’ preferred resources.</p>
+  </section>
+  <p class="footer">Rebalance maximizes utilization, balances loads, then minimizes final ownership changes. Playback temporarily releases extra resources; active tasks always keep at least one.</p>
+</main>
+<script>
+(() => {
+  const bootstrap = /*BOOTSTRAP*/ null;
+  const $ = id => document.getElementById(id);
+  if (!bootstrap) { $('status').textContent = 'Start this view with: python ring_allocation.py --visualize'; $('apply').disabled = true; return; }
+  const preferred = bootstrap.preferred;
+  let draft = [...bootstrap.active], frames = [{owners:[...bootstrap.owners],active:[...bootstrap.active],event:null}];
+  let index = 0, view = 'ring', timer = null, busy = false, changed = null;
+  const current = () => frames[index];
+  const color = task => task ? `var(--t${task})` : 'var(--line)';
+  const svgElement = (tag, attrs, text) => {
+    const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    Object.entries(attrs).forEach(([key,value]) => element.setAttribute(key,value));
+    if (text !== undefined) element.textContent = text;
+    $('chart').appendChild(element);
+    return element;
+  };
+  const text = (x,y,value,cls='') => svgElement('text',{x,y,'text-anchor':'middle',class:cls},value);
+  const line = (x1,y1,x2,y2,stroke,width=1) => svgElement('line',{x1,y1,x2,y2,stroke,'stroke-width':width});
+  function draw() {
+    const frame = current(), chart = $('chart');
+    const width = Math.max(280, chart.parentElement.clientWidth);
+    const height = view === 'ring' ? Math.min(width,470) : 470;
+    chart.setAttribute('viewBox',`0 0 ${width} ${height}`);
+    chart.style.height = `${height}px`;
+    chart.replaceChildren();
+    svgElement('title',{},`${view === 'ring' ? 'Resource ring' : 'Bipartite allocation'}: ${frame.owners.map((t,r)=>`R${r+1} ${t ? 'owned by T'+t : 'free'}`).join(', ')}`);
+    const eventResource = frame.event?.resource;
+    function resourceNode(x,y,r,radius) {
+      const owner = frame.owners[r-1];
+      const rootHeld = owner && preferred[owner-1] === r;
+      const circle = svgElement('circle',{cx:x,cy:y,r:radius,class:'node',
+        fill:owner ? `color-mix(in srgb,${color(owner)} 17%,var(--panel))` : 'var(--panel)',
+        stroke:eventResource === r ? 'var(--highlight)' : 'var(--line)',
+        'stroke-width':eventResource === r ? 3 : 1});
+      const title = document.createElementNS('http://www.w3.org/2000/svg','title');
+      const prefTask = preferred.indexOf(r);
+      title.textContent = `R${r}: ${owner ? 'T'+owner : 'free'}${prefTask >= 0 ? '; preferred by T'+(prefTask+1) : ''}`;
+      circle.appendChild(title);
+      text(x,y-3,`R${r}`);
+      text(x,y+13,owner ? `T${owner}${rootHeld ? ' ★' : ''}` : 'free','secondary');
+    }
+    if (view === 'ring') {
+      const cx = width/2, cy = height/2, radius = Math.min(width,height)/2-49;
+      const positions = Array.from({length:12},(_,r)=>{const angle = -Math.PI/2+r*Math.PI/6;return [cx+radius*Math.cos(angle),cy+radius*Math.sin(angle)];});
+      // Draw true circular arcs. Highlight only adjacent resources with the
+      // same nonzero owner, including the wraparound connection R12 -> R1.
+      positions.forEach(([x,y],r)=> {
+        const next = (r+1)%12, [nx,ny] = positions[next];
+        const owner = frame.owners[r];
+        const shared = owner && owner === frame.owners[next];
+        svgElement('path', {
+          d:`M ${x} ${y} A ${radius} ${radius} 0 0 1 ${nx} ${ny}`,
+          fill:'none',stroke:shared ? color(owner) : 'var(--line)',
+          'stroke-width':shared ? 7 : 1,'stroke-linecap':'round',
+          'data-task-arc':shared ? owner : '',
+          'data-from':r+1,'data-to':next+1
+        });
+      });
+      const used = frame.owners.filter(Boolean).length;
+      text(cx,cy-13,`${used} / 12`,'main-number');
+      text(cx,cy+11,'resources assigned','secondary');
+      text(cx,cy+34,`${frame.active.filter(Boolean).length} active tasks`,'secondary');
+      positions.forEach(([x,y],r)=>resourceNode(x,y,r+1,width<350 ? 22 : 25));
+    } else {
+      const taskX = 48, resourceX = width-48, gap = (height-44)/12;
+      const taskY = task => 28+(task-1)*(height-56)/7;
+      frame.owners.forEach((owner,r)=> {if(owner) line(taskX+19,taskY(owner),resourceX-23,22+r*gap,color(owner),1.5);});
+      for(let task=1;task<=8;task++) {
+        const active = frame.active[task-1];
+        svgElement('circle',{cx:taskX,cy:taskY(task),r:19,fill:active ? `color-mix(in srgb,${color(task)} 17%,var(--panel))` : 'var(--panel)',stroke:'var(--line)'});
+        text(taskX,taskY(task)+4,`T${task}`);
+      }
+      for(let r=1;r<=12;r++) resourceNode(resourceX,22+(r-1)*gap,r,18);
+    }
+  }
+  function render() {
+    const frame = current();
+    for(let task=1;task<=8;task++) {
+      const load = frame.owners.filter(owner=>owner===task).length;
+      $(`load-${task}`).textContent = `${load} / 12`;
+      $(`bar-${task}`).style.width = `${load/12*100}%`;
+      $(`state-${task}`).textContent = frame.active[task-1] ? 'Active' : (draft[task-1] ? 'Pending' : 'Inactive');
+      $(`toggle-${task}`).checked = Boolean(draft[task-1]);
+      $(`toggle-${task}`).disabled = busy;
+    }
+    $('step').max = frames.length-1; $('step').value = index;
+    $('step').disabled = busy || frames.length===1;
+    const last = index === frames.length-1;
+    $('play').disabled = busy || frames.length===1;
+    $('next').disabled = busy || last;
+    $('finish').disabled = busy || last;
+    $('play').textContent = timer ? 'Pause' : (last && frames.length>1 ? 'Replay' : 'Play');
+    $('step-label').textContent = frames.length===1 ? 'Final allocation' : `Step ${index} / ${frames.length-1}${last ? ' · complete' : ''}`;
+    $('changes').textContent = changed===null ? '' : `${changed} final owner changes`;
+    $('apply').disabled = busy || draft.every((value,i)=>value===frame.active[i]);
+    ['borrow-demo','all-demo','none-demo'].forEach(id=>$(id).disabled=busy);
+    if(frame.event) {
+      const {operation,task,resource} = frame.event;
+      const messages = {release:`T${task} releases R${resource}; its preferred resource stays assigned.`,
+        deactivate_and_release:`T${task} deactivates and releases its last resource, R${resource}.`,
+        activate_and_assign:`T${task} activates with its preferred resource, R${resource}.`,
+        assign_adjacent:`T${task} adds adjacent resource R${resource}.`};
+      $('event').textContent = messages[operation];
+    } else if(frames.length>1) $('event').textContent = 'Starting allocation before rebalancing.';
+    draw();
+  }
+  function pause() { if(timer) clearInterval(timer); timer=null; }
+  function seek(value) { pause(); index=Number(value); render(); }
+  function setDraft(values) { pause(); draft=[...values]; $('status').textContent='Selection changed. Rebalance to apply.'; render(); }
+  for(let task=1;task<=8;task++) {
+    const row = document.createElement('tr'); row.style.setProperty('--task-color',color(task));
+    row.innerHTML = `<td><label class="task-toggle"><input id="toggle-${task}" type="checkbox" aria-label="Request task T${task}"><span class="swatch" aria-hidden="true"></span>T${task}</label></td><td>R${preferred[task-1]}</td><td class="load"><span id="load-${task}"></span><div class="meter" aria-hidden="true"><span id="bar-${task}"></span></div></td><td id="state-${task}" class="state"></td>`;
+    $('tasks').appendChild(row);
+    $(`toggle-${task}`).addEventListener('change',event=>{const next=[...draft];next[task-1]=Number(event.target.checked);setDraft(next);});
+  }
+  $('borrow-demo').onclick = ()=>setDraft([1,0,0,0,1,0,0,0]);
+  $('all-demo').onclick = ()=>setDraft(Array(8).fill(1));
+  $('none-demo').onclick = ()=>setDraft(Array(8).fill(0));
+  $('ring-view').onclick = ()=>{view='ring';$('ring-view').setAttribute('aria-pressed','true');$('graph-view').setAttribute('aria-pressed','false');draw();};
+  $('graph-view').onclick = ()=>{view='graph';$('ring-view').setAttribute('aria-pressed','false');$('graph-view').setAttribute('aria-pressed','true');draw();};
+  $('apply').onclick = async()=> {
+    pause(); busy=true; $('status').classList.remove('error'); $('status').textContent='Computing the global allocation…';
+    const old = current();
+    const previous = Array.from({length:8},(_,task)=>old.owners.map(owner=>Number(owner===task+1)));
+    const payload = {active:[...draft],previous,old_active:[...old.active]};
+    render();
+    try {
+      const response = await fetch('/api/rebalance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const result = await response.json();
+      if(!response.ok) throw new Error(result.error);
+      frames=result.frames;index=0;changed=result.changed;
+      $('status').textContent='Allocation ready. Play or step through the rebalance.';
+    } catch(error) { $('status').classList.add('error'); $('status').textContent=`Could not rebalance: ${error.message}`; }
+    finally { busy=false;render(); }
+  };
+  $('next').onclick = ()=>seek(Math.min(index+1,frames.length-1));
+  $('finish').onclick = ()=>seek(frames.length-1);
+  $('step').oninput = event=>seek(event.target.value);
+  $('play').onclick = ()=> {
+    if(timer) {pause();render();return;}
+    if(index===frames.length-1) index=0;
+    timer=setInterval(()=>{index++;if(index>=frames.length-1){index=frames.length-1;pause();}render();},450);
+    render();
+  };
+  new ResizeObserver(draw).observe($('chart').parentElement);
+  $('status').textContent='Choose which tasks should be active, then rebalance.';
+  $('event').textContent=`Current allocation: ${bootstrap.active.map((active,i)=>active ? 'T'+(i+1) : null).filter(Boolean).join(', ') || 'no tasks'} active.`;
+  render();
+})();
+</script>
+</body>
+</html>
