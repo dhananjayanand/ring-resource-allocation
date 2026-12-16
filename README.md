@@ -1,7 +1,9 @@
 # Resource allocation on a ring
 
-An interactive allocation simulator with eight tasks, twelve exclusive resources,
-mandatory preferred resources, and connected blocks on a ring.
+An interactive allocation simulator for tasks sharing exclusive resources on a
+ring, with mandatory preferred resources and connected blocks. The default layout
+has eight tasks and twelve resources; the resource count, task count, preferred
+resources and per-task capacity are all configurable.
 
 ![Connected resource blocks](docs/preview.png)
 
@@ -10,6 +12,12 @@ bipartite assignment graph. Colored arcs connect neighboring resources owned by
 the same task, including the R12–R1 connection. Play, step, or scrub through each
 resource transfer. Every active task keeps its preferred resource and at least
 one resource throughout rebalancing.
+
+Open **Layout** to change the ring: set the resource and task counts, list each
+task's preferred resource (T1 first), and give one capacity for every task or a
+comma-separated capacity per task. **Spread preferred evenly** fills in evenly
+spaced preferred resources. **Apply layout** restarts the simulation with T1
+active. The page accepts up to 200 resources; larger rings are drawn as dots.
 
 ## Share a live page with GitHub Pages
 
@@ -51,6 +59,16 @@ python ring_allocation.py --verify
 python ring_allocation.py --visualize
 ```
 
+Every command accepts a layout. `--preferred` lists 1-based preferred resources,
+one per task, and sets the task count. `--capacity` is one value for every task
+or one value per task, and defaults to the resource count:
+
+```sh
+python ring_allocation.py --resources 16 --preferred 1,3,5,9,11,13 --capacity 4
+python ring_allocation.py --resources 16 --preferred 1,3,5,9,11,13 --capacity 4 --verify
+python ring_allocation.py --resources 24 --preferred 1,7,13,19 --visualize
+```
+
 On Windows, activate the environment with `.venv\Scripts\activate`.
 Keep `ring_visualization.html` beside `ring_allocation.py` for the Python-backed
 interactive view. Keep that process running while using its local browser page.
@@ -59,7 +77,8 @@ interactive view. Keep that process running while using its local browser page.
 
 - Active tasks own their unique preferred resource and a connected ring block.
 - Inactive tasks own no resources; their preferred resource can be borrowed.
-- Each resource has at most one owner; each task has capacity twelve.
+- Each resource has at most one owner; each task has a capacity (twelve by
+  default, the whole ring). Capacities below the ring size can leave resources free.
 - Activity is an external input, so the optimizer cannot deactivate a task.
 - Optimize utilization first, absolute load imbalance second, and changes from
   previous to final ownership third.
@@ -71,20 +90,28 @@ The full mathematical model is in [formulation.md](formulation.md).
 
 ## Browser solver and verification
 
-The browser uses **exact enumeration specialized to this twelve-resource ring**,
-not a JavaScript imitation of CVXPY or a heuristic. With one active task it owns
-the entire ring. With multiple active tasks, each gap between consecutive active
-preferred resources contains exactly one ownership boundary. Enumerating the
-possible boundary positions therefore covers every full-utilization feasible
-allocation. Score these candidates with the same fairness and ownership-change
-priorities as the MILP. Full utilization is always feasible when any task is
-active, because preferred resources are distinct and all assignment edges exist.
+The browser uses an **exact dynamic program** for any layout, not a JavaScript
+imitation of CVXPY or a heuristic. Active preferred resources are always held by
+their tasks, so two tasks can only meet in the gap between neighboring active
+preferred resources: the left task grows clockwise into the gap, the right task
+grows counterclockwise, and anything between them stays free. Every objective
+term depends either on one task's final load (utilization and imbalance) or on
+one resource's owner (ownership changes). The solver walks the ring one resource
+at a time through a layered state graph that records who owns the resource and
+how large that owner's block is so far, and finds the exact lexicographic
+optimum with the MILP's priorities.
 
-The browser uses integer-scaled fairness scores to avoid floating-point ties and
-a deterministic final tie-break. Equally optimal allocations may differ from
-HiGHS's arbitrary tie-break. This specialized solver is valid for the fixed
-ring, capacity, eligibility, and preferred-resource assumptions above. If those
-assumptions change, update both solvers and their verification.
+Work grows with the ring size times the square of the gap sizes, not with the
+number of possible allocations. A 120-resource, 40-task layout rebalances in
+about 0.2 seconds in a browser, including playback frames. The slowest layouts
+are large rings with only two or three active tasks, where each gap is huge: 300
+resources with two active tasks take about 1.5 seconds.
+
+Scores use integer-scaled fairness to avoid floating-point ties. Among equally
+good allocations the browser returns the lexicographically smallest owner list,
+the same choice the earlier enumeration solver made for the default layout.
+CVXPY's HiGHS tie-break is arbitrary, so equally optimal allocations may differ
+between the two pages; their scores always match.
 
 Run the browser's allocation and intermediate-state checks with Node.js 18+:
 
@@ -92,8 +119,13 @@ Run the browser's allocation and intermediate-state checks with Node.js 18+:
 node tests/verify_browser.mjs
 ```
 
+This checks the dynamic program against a brute-force search
+(`tests/reference_allocation.mjs`) on every default-layout case and on about
+2,000 random small layouts, and checks safe transitions on larger random layouts.
+
 With the Python dependencies installed, cross-check browser results against
-CVXPY for all 256 activity combinations and additional partial-allocation cases:
+CVXPY for all 256 activity combinations, additional partial-allocation cases, and
+64 random layouts with other counts and capacities:
 
 ```sh
 python tests/compare_cvxpy.py

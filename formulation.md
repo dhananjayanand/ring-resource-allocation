@@ -1,6 +1,9 @@
 # Bipartite allocation with connected blocks on a resource ring
 
-This example has eight tasks and twelve exclusive resources. Assignment edges
+This example has eight tasks and twelve exclusive resources by default. Any
+resource count, any set of distinct preferred resources (one per task) and any
+positive per-task capacities can be used instead; the model below is written
+for the default, and each 8, 12 and capacity 12 becomes the configured value. Assignment edges
 form a complete bipartite graph between tasks and resources; a separate graph
 over resources is the ring R1–R2–…–R12–R1. Every task can use every resource.
 Additional eligibility restrictions would require deleting assignment edges and
@@ -22,8 +25,11 @@ task is inactive:
 | T7 | R10 |
 | T8 | R11 |
 
-Each task has capacity 12. Since only twelve resources exist, this upper bound
-also follows from resource exclusivity; it is retained explicitly in the model.
+Each task has capacity 12 by default. Since only twelve resources exist, this
+upper bound also follows from resource exclusivity; it is retained explicitly in
+the model. With a capacity c_i below the ring size, the constraint
+n_i <= c_i a_i can leave resources free, and utilization U may stay below the
+resource count.
 One resource per active task is always feasible under these assumptions because
 the eight preferred resources are distinct. Activity never needs to be rejected
 for lack of a feasible final allocation.
@@ -46,7 +52,7 @@ The feasibility constraints are:
 
 $$\sum_i x_{ir}\leq1\quad\forall r,$$
 
-$$a_i\leq n_i\leq12a_i\quad\forall i,$$
+$$a_i\leq n_i\leq c_ia_i\quad\forall i,\qquad c_i=12\text{ by default},$$
 
 $$x_{i,p_i}=a_i\quad\forall i.$$
 
@@ -130,6 +136,7 @@ python ring_allocation.py
 python ring_allocation.py --verify
 python ring_allocation.py --json allocation_results.json
 python ring_allocation.py --visualize
+python ring_allocation.py --resources 16 --preferred 1,3,5,9,11,13 --capacity 4
 ```
 
 CVXPY models binary variables with `boolean=True` and supports mixed-integer
@@ -164,7 +171,8 @@ contains allocations and individual transition events.
 
 ## Interactive visualization
 
-Keep `ring_allocation.py` and `ring_visualization.html` in the same folder, then
+Keep `ring_allocation.py`, `ring_visualization.html` and the `docs/` folder
+together (the page shares `docs/simulator.mjs` with the static version), then
 run `python ring_allocation.py --visualize`. This opens a local browser view;
 keep the Python process running. Use `--no-browser` to print the address without
 opening a browser, and `--port 8765` to choose a particular port.
@@ -177,6 +185,8 @@ Use **Play**, **Next step**, the step slider, or **Finish** to inspect the verif
 incremental transition. A star marks a preferred resource held by its own task.
 The presets select T1 and T5, all active, or all inactive; they are applied by
 clicking **Rebalance**. Initial state: T1 active and all twelve resources assigned.
+The **Layout** panel changes the resource count, preferred resources and
+capacities; each rebalance request then carries the layout to the server.
 
 During playback, active tasks retain at least their preferred resource. A newly
 requested task is shown as pending until its preferred resource is assigned in
