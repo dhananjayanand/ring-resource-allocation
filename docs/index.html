@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Resource allocation · Interactive ring simulator</title>
+<meta name="description" content="Explore fair resource allocation on a ring: choose the layout, activate tasks, reclaim preferred resources, and play adjacent assignment steps.">
+<link rel="stylesheet" href="./simulator.css">
+</head>
+<body>
+<main id="app"></main>
+<script type="module">
+import {rebalance} from './allocation.mjs';
+import {startSimulator} from './simulator.mjs';
+startSimulator({
+  root: document.getElementById('app'),
+  // Default layout: T1 active and owning every resource.
+  bootstrap: {owners: Array(12).fill(1), active: [1, 0, 0, 0, 0, 0, 0, 0]},
+  solve: async payload => rebalance(payload),
+});
+</script>
+</body>
+</html>
