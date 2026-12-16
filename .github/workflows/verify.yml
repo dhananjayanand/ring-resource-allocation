@@ -1,0 +1,41 @@
+name: Verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install CVXPY with HiGHS
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -c "import cvxpy as cp; assert cp.HIGHS in cp.installed_solvers(), cp.installed_solvers()"
+
+      - name: Browser optimizer (exact enumeration)
+        run: node tests/verify_browser.mjs
+
+      - name: CVXPY MILP and transition planner
+        run: python ring_allocation.py --verify
+
+      - name: Browser vs CVXPY cross-check
+        run: python tests/compare_cvxpy.py
