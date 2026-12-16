@@ -5,7 +5,12 @@ mandatory preferred resources, and connected blocks on a ring.
 
 ![Connected resource blocks](docs/preview.png)
 
-Toggle tasks, click **Rebalance**, and switch between the resource ring and the
+In **Sliders** mode (the default), each task has a slider for 1–12 resources and
+changes apply immediately: activating a task takes its preferred resource from
+whoever holds it, and each added resource is the clockwise neighbour of the
+task's block, or the counterclockwise neighbour when the clockwise one is another
+active task's preferred resource (rules in `docs/manual.mjs`, checked by
+`node tests/verify_manual.mjs`). In **Rebalance** mode, toggle tasks, click **Rebalance**, and switch between the resource ring and the
 bipartite assignment graph. Colored arcs connect neighboring resources owned by
 the same task, including the R12–R1 connection. Play, step, or scrub through each
 resource transfer. Every active task keeps its preferred resource and at least
