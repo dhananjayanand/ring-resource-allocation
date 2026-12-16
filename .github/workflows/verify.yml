@@ -34,6 +34,9 @@ jobs:
       - name: Browser optimizer (exact enumeration)
         run: node tests/verify_browser.mjs
 
+      - name: Slider rules
+        run: node tests/verify_manual.mjs
+
       - name: CVXPY MILP and transition planner
         run: python ring_allocation.py --verify
 

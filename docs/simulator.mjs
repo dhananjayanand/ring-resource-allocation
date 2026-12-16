@@ -2,6 +2,7 @@
 // ring_visualization.html (solves with CVXPY through ring_allocation.py).
 // The page supplies solve(payload), which returns {frames, allocation, changed}.
 import {DEFAULT_CONFIG, normalizeConfig} from './allocation.mjs';
+import {setCount} from './manual.mjs';
 
 // Layouts larger than this are allowed by the solver but hard to read on screen.
 export const UI_MAX_RESOURCES = 200;
@@ -36,17 +37,21 @@ const MARKUP = `
       <svg id="chart" class="chart" role="img" aria-label="Current resource owners"></svg>
       <p id="legend" class="subtle"></p>
     </section>
-    <section aria-label="Task activity and resource counts">
+    <section id="controls" class="sliders-mode" aria-label="Task activity and resource counts">
+      <div class="mode" role="group" aria-label="Allocation mode">
+        <button id="sliders-mode" type="button" aria-pressed="true">Sliders</button>
+        <button id="rebalance-mode" type="button" aria-pressed="false">Rebalance</button>
+      </div>
       <div class="table-scroll">
         <table class="task-table">
-          <thead><tr><th scope="col">Requested</th><th scope="col">Preferred</th><th scope="col">Assigned / capacity</th><th scope="col">Current</th></tr></thead>
+          <thead><tr><th scope="col">Requested</th><th scope="col">Preferred</th><th scope="col" class="count">Resources</th><th scope="col">Assigned / capacity</th><th scope="col">Current</th></tr></thead>
           <tbody id="tasks"></tbody>
         </table>
       </div>
-      <div class="actions">
+      <div class="actions rebalance-only">
         <button id="apply" class="primary" type="button">Rebalance</button>
       </div>
-      <div class="presets" role="group" aria-label="Example task selections">
+      <div class="presets rebalance-only" role="group" aria-label="Example task selections">
         <button id="borrow-demo" type="button"></button>
         <button id="alternate-demo" type="button">Every other</button>
         <button id="all-demo" type="button">All active</button>
@@ -65,6 +70,7 @@ const MARKUP = `
     </div>
     <p id="event" class="event" aria-live="polite"></p>
   </section>
+  <p class="footer">Sliders: activating a task takes its preferred resource from whoever holds it (anything cut off from that holder's preferred resource is released). Each added resource is the clockwise neighbour of the task's block, or the counterclockwise neighbour when the clockwise one is another active task's preferred resource; a neighbour held by another task is taken from it. Lowering a slider releases the block end farthest from the preferred resource.</p>
   <p class="footer">Rebalance maximizes utilization, balances loads, then minimizes final ownership changes. Playback temporarily releases extra resources; active tasks always keep at least one.</p>`;
 
 // Evenly spaced preferred resources, 1-based.
@@ -81,7 +87,7 @@ function parseList(text) {
 export function startSimulator({root, bootstrap, solve, note = ''}) {
   root.innerHTML = MARKUP;
   const $ = id => document.getElementById(id);
-  let config, draft, frames, index = 0, view = 'ring', timer = null, busy = false, changed = null;
+  let config, draft, frames, index = 0, view = 'ring', timer = null, busy = false, changed = null, mode = 'sliders';
   const current = () => frames[index];
   // The first eight tasks use the tuned palette; later ones spread hues by the golden angle.
   const color = task => !task ? 'var(--line)' : task <= 8 ? `var(--t${task})` :
@@ -189,6 +195,12 @@ export function startSimulator({root, bootstrap, solve, note = ''}) {
       $(`state-${task}`).textContent = frame.active[task - 1] ? 'Active' : (draft[task - 1] ? 'Pending' : 'Inactive');
       $(`toggle-${task}`).checked = Boolean(draft[task - 1]);
       $(`toggle-${task}`).disabled = busy;
+      // Sliders always act on the latest allocation, not the frame being replayed.
+      const latest = frames[frames.length - 1], latestLoad = latest.owners.filter(owner => owner === task).length;
+      $(`count-${task}`).max = capacity;
+      $(`count-${task}`).value = Math.max(1, latestLoad);
+      $(`count-${task}`).disabled = busy || !latest.active[task - 1] || capacity <= 1;
+      $(`count-out-${task}`).textContent = latest.active[task - 1] ? `${latestLoad}` : '–';
     }
     $('step').max = frames.length - 1; $('step').value = index;
     $('step').disabled = busy || frames.length === 1;
@@ -202,17 +214,57 @@ export function startSimulator({root, bootstrap, solve, note = ''}) {
     $('apply').disabled = busy || draft.every((value, i) => value === frame.active[i]);
     ['borrow-demo', 'alternate-demo', 'all-demo', 'none-demo', 'apply-layout'].forEach(id => $(id).disabled = busy);
     if (frame.event) {
-      const {operation, task, resource} = frame.event;
+      const {operation, task, resource, from} = frame.event;
       const messages = {release: `T${task} releases R${resource}; its preferred resource stays assigned.`,
         deactivate_and_release: `T${task} deactivates and releases its last resource, R${resource}.`,
         activate_and_assign: `T${task} activates with its preferred resource, R${resource}.`,
-        assign_adjacent: `T${task} adds adjacent resource R${resource}.`};
+        assign_adjacent: `T${task} adds adjacent resource R${resource}.`,
+        take_adjacent: `T${task} takes adjacent resource R${resource} from T${from}.`,
+        reclaim_preferred: `T${task} activates and takes its preferred resource R${resource} from T${from}.`,
+        release_stranded: `T${task} releases R${resource}, which is cut off from its preferred resource.`,
+        deactivate: `T${task} deactivates and releases its resources.`};
       $('event').textContent = messages[operation];
     } else if (frames.length > 1) $('event').textContent = 'Starting allocation before rebalancing.';
     draw();
   }
   function pause() { if (timer) clearInterval(timer); timer = null; }
   function seek(value) { pause(); index = Number(value); render(); }
+  const modeStatus = () => mode === 'sliders' ? 'Toggle a task or drag its slider; changes apply immediately.' :
+    'Choose which tasks should be active, then rebalance.';
+
+  // Sliders mode: apply the rules in manual.mjs to the latest allocation and
+  // keep each step as a frame so it can be replayed.
+  function manual(task, target) {
+    pause();
+    const latest = frames[frames.length - 1];
+    target = Math.min(target, config.capacity[task - 1], config.resources);
+    const result = setCount(latest.owners, latest.active, task, target, config.preferred);
+    if (!result.events.length && !result.blocked) { render(); return; }
+    frames = [{owners: [...latest.owners], active: [...latest.active], event: null},
+      ...result.events.map(({owners, active, ...event}) => ({owners, active, event}))];
+    index = frames.length - 1; changed = null; draft = [...result.active];
+    $('status').classList.remove('error');
+    $('status').textContent = result.blocked
+      ? `T${task} stopped at ${result.count}: neither neighbour of its block can be taken (each is another active task's preferred resource).`
+      : (result.events.length > 1 ? 'Done. Play or step through what changed.' : '');
+    render();
+  }
+
+  function setMode(next) {
+    pause();
+    const base = current();
+    mode = next;
+    frames = [{owners: [...base.owners], active: [...base.active], event: null}];
+    index = 0; changed = null; draft = [...base.active];
+    $('controls').className = `${mode}-mode`;
+    $('sliders-mode').setAttribute('aria-pressed', String(mode === 'sliders'));
+    $('rebalance-mode').setAttribute('aria-pressed', String(mode === 'rebalance'));
+    $('status').textContent = modeStatus();
+    render();
+  }
+  $('sliders-mode').onclick = () => setMode('sliders');
+  $('rebalance-mode').onclick = () => setMode('rebalance');
+
   function setDraft(values) { pause(); draft = [...values]; $('status').textContent = 'Selection changed. Rebalance to apply.'; render(); }
 
   async function rebalance() {
@@ -259,9 +311,13 @@ export function startSimulator({root, bootstrap, solve, note = ''}) {
     $('tasks').replaceChildren();
     for (let task = 1; task <= T; task++) {
       const row = document.createElement('tr'); row.style.setProperty('--task-color', color(task));
-      row.innerHTML = `<td><label class="task-toggle"><input id="toggle-${task}" type="checkbox" aria-label="Request task T${task}"><span class="swatch" aria-hidden="true"></span>T${task}</label></td><td>R${config.preferred[task - 1]}</td><td class="load"><span id="load-${task}"></span><div class="meter" aria-hidden="true"><span id="bar-${task}"></span></div></td><td id="state-${task}" class="state"></td>`;
+      row.innerHTML = `<td><label class="task-toggle"><input id="toggle-${task}" type="checkbox" aria-label="Request task T${task}"><span class="swatch" aria-hidden="true"></span>T${task}</label></td><td>R${config.preferred[task - 1]}</td><td class="count"><input id="count-${task}" type="range" min="1" step="1" aria-label="Resources for T${task}"><output id="count-out-${task}"></output></td><td class="load"><span id="load-${task}"></span><div class="meter" aria-hidden="true"><span id="bar-${task}"></span></div></td><td id="state-${task}" class="state"></td>`;
       $('tasks').appendChild(row);
-      $(`toggle-${task}`).addEventListener('change', event => { const values = [...draft]; values[task - 1] = Number(event.target.checked); setDraft(values); });
+      $(`toggle-${task}`).addEventListener('change', event => {
+        if (mode === 'sliders') { manual(task, event.target.checked ? 1 : 0); return; }
+        const values = [...draft]; values[task - 1] = Number(event.target.checked); setDraft(values);
+      });
+      $(`count-${task}`).addEventListener('input', event => manual(task, Number(event.target.value)));
     }
     const borrow = T >= 5 ? 5 : T;
     $('borrow-demo').textContent = borrow > 1 ? `T1 + T${borrow}` : 'T1';
@@ -272,7 +328,7 @@ export function startSimulator({root, bootstrap, solve, note = ''}) {
     fillSettings();
     const holders = active.map((on, i) => on ? 'T' + (i + 1) : null).filter(Boolean);
     $('event').textContent = `Current allocation: ${holders.join(', ') || 'no tasks'} active.`;
-    $('status').textContent = 'Choose which tasks should be active, then rebalance.';
+    $('status').textContent = modeStatus();
     render();
   }
 
@@ -297,7 +353,7 @@ export function startSimulator({root, bootstrap, solve, note = ''}) {
     if (await rebalance()) {
       index = frames.length - 1; changed = null; render();
       $('settings-status').textContent = 'Layout applied.';
-      $('status').textContent = 'Choose which tasks should be active, then rebalance.';
+      $('status').textContent = modeStatus();
     } else $('settings-status').textContent = '';
   }
 

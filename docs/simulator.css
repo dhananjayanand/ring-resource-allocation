@@ -53,3 +53,9 @@ button:focus-visible,input:focus-visible { outline:3px solid var(--mark); outlin
 .settings-actions button { font-size:13px; padding:6px 10px; }
 .table-scroll { max-height:520px; overflow-y:auto; }
 .task-table thead th { position:sticky; top:0; background:var(--bg); }
+.count { min-width:110px; }
+.count input { width:100%; accent-color:var(--task-color); }
+.count output { font-size:12px; color:var(--muted); }
+.mode { display:flex; gap:6px; margin-bottom:12px; }
+.mode button { font-size:13px; padding:6px 10px; }
+.rebalance-mode .count, .sliders-mode .rebalance-only { display:none; }
