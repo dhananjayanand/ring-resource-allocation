@@ -159,8 +159,9 @@ R7 → R6 → R5 → R4 → R3 → R2. T1's block grows around the ring in the o
 direction: R1 → R12 → R11 → R10 → R9 → R8.
 
 Files: `ring_allocation.py` contains the model, transition planner, demo, and
-verification; `example_output.txt` records the run; `allocation_results.json`
-contains allocations and individual transition events.
+verification. Run `python ring_allocation.py --json allocation_results.json` to
+save the demo allocations and individual transition events; that output is not
+committed.
 
 ## Interactive visualization
 
